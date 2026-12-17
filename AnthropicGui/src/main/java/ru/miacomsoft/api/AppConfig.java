@@ -16,7 +16,7 @@ public class AppConfig {
     private String apiKey = "local-dev";
     private String model = "deepseek-flash";
     private double temperature = 0.7;
-    private String systemPrompt = "该助手为DeepSeek，由深度求索公司创造。";
+    private String systemPrompt = "";
 
     private AppConfig() {}
 
