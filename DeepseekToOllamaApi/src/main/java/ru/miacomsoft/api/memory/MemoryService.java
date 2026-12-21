@@ -397,12 +397,16 @@ public final class MemoryService {
 
     /**
      * Парсит value категории "api_endpoint":
-     *   - "url=<url> [api_key=<key>]"   — канонический формат;
-     *   - "<url> [api_key=<key>]"       — сокращённый (первый токен считается url).
+     *   - "url=<url> [api_key=<key>] [type=<type>]"   — канонический формат;
+     *   - "<url> [api_key=<key>] [type=<type>]"       — сокращённый (первый токен считается url).
+     *
+     * type опционален: "ollama" | "openai" | "deepseek" (синоним openai).
+     * Если type не указан — ApiEndpointInfo определит его по URL.
      *
      * Примеры:
      *   "url=http://127.0.0.1:11434"
      *   "url=https://api.openai.com api_key=sk-..."
+     *   "url=https://api.deepseek.com api_key=sk-... type=openai"
      *   "http://192.168.1.10:11434"
      */
     private static boolean autoRegisterApiEndpoint(String key, String value, String source) {
@@ -413,6 +417,7 @@ public final class MemoryService {
 
         String url = null;
         String apiKey = "";
+        String type = "";
 
         for (String t : tokens) {
             int eq = t.indexOf('=');
@@ -422,6 +427,7 @@ public final class MemoryService {
                 switch (k) {
                     case "url" -> url = v;
                     case "api_key", "apikey", "key", "token" -> apiKey = v;
+                    case "type", "provider", "proto", "protocol" -> type = v;
                     default -> { }
                 }
             } else if (url == null && (t.startsWith("http://") || t.startsWith("https://"))) {
@@ -432,12 +438,13 @@ public final class MemoryService {
         if (url == null || url.isBlank()) return false;
 
         ApiEndpointInfo info = new ApiEndpointInfo(
-                key, url, apiKey, source == null ? "memory" : source);
+                key, url, apiKey, source == null ? "memory" : source, type);
         if (!info.isValid()) return false;
 
         ApiEndpointRegistry.put(info);
         Log.info(LogSubsystem.RUNTIME, "auto-registered api endpoint from memory: name='"
-                + key + "' url=" + info.url + " api_key=" + info.maskedApiKey());
+                + key + "' type=" + info.type
+                + " url=" + info.url + " api_key=" + info.maskedApiKey());
         return true;
     }
 

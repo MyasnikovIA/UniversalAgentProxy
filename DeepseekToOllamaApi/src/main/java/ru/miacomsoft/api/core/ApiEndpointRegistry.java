@@ -15,10 +15,11 @@ import java.util.Map;
  * Реестр именованных API-endpoint'ов.
  *
  * Источники (в порядке загрузки на старте):
- *   1) config.json → "api_endpoints": [ {name, url, api_key}, ... ]
- *      source="config";
+ *   1) config.json → "api_endpoints": [ {name, url, api_key, type}, ... ]
+ *      source="config"; type опционален — автоопределяется по URL;
  *   2) Долговременная память — записи category="api_endpoint".
  *      source="memory". Перезаписывают одноимённые из config.json.
+ *      Формат value: "url=<url> [api_key=<key>] [type=<type>]"
  *   3) Команда `model:add ...` в runtime — source="runtime" (обычно сразу
  *      кладётся в память, поэтому переживает рестарт как "memory").
  *
@@ -45,7 +46,8 @@ public final class ApiEndpointRegistry {
                     o.optString("name", ""),
                     o.optString("url", ""),
                     o.optString("api_key", ""),
-                    "config"
+                    "config",
+                    o.optString("type", "")
             );
 
             if (!info.isValid()) {
@@ -103,7 +105,7 @@ public final class ApiEndpointRegistry {
         return endpoints.size();
     }
 
-    /** Сводка: "local(config), remote1(memory)" — удобно для лога на старте. */
+    /** Сводка: "local(config), deepseek(memory)" — удобно для лога на старте. */
     public static synchronized String summaryWithSources() {
         if (endpoints.isEmpty()) return "<none>";
         StringBuilder sb = new StringBuilder();
