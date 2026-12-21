@@ -393,8 +393,21 @@ public final class AppConfig {
             return;
         }
 
-        String absPath = wsPath.toString().replace("\\", "\\\\");
-        if (!absPath.equals(cfg.workspaceDir)) {
+        // Сравниваем нормализованные пути в ОДИНАРНОЙ форме (как после JSON.parse).
+        // В JSON-файл запишется с удвоением (это уже делает updateConfigFile).
+        String absPath = wsPath.toString();
+        String currentNormalized;
+        try {
+            Path cur = Paths.get(cfg.workspaceDir);
+            if (!cur.isAbsolute()) {
+                cur = Paths.get(System.getProperty("user.dir")).resolve(cur).normalize();
+            }
+            currentNormalized = cur.toString();
+        } catch (Exception e) {
+            currentNormalized = cfg.workspaceDir;
+        }
+
+        if (!absPath.equals(currentNormalized)) {
             cfg.workspaceDir = absPath;
             updateConfigFile("workspace_dir", absPath);
             Log.info(LogSubsystem.CONFIG, "workspace_dir обновлён на абсолютный путь: " + absPath);
@@ -415,7 +428,8 @@ public final class AppConfig {
             Matcher m = p.matcher(text);
 
             if (m.find()) {
-                String newText = m.replaceFirst(m.group(1) + jsonValue + m.group(2));
+                String replacement = m.group(1) + jsonValue + m.group(2);
+                String newText = m.replaceFirst(Matcher.quoteReplacement(replacement));
                 Files.writeString(path, newText, StandardCharsets.UTF_8);
             }
         } catch (Exception e) {
