@@ -8,6 +8,7 @@ import ru.miacomsoft.api.anthropic.AnthropicRouter;
 import ru.miacomsoft.api.asr.VoskEngine;
 import ru.miacomsoft.api.core.ApiEndpointRegistry;
 import ru.miacomsoft.api.core.AsrHandler;
+import ru.miacomsoft.api.core.ConfigReloader;
 import ru.miacomsoft.api.core.DirectoryRegistry;
 import ru.miacomsoft.api.core.OllamaClient;
 import ru.miacomsoft.api.core.RuntimeState;
@@ -98,6 +99,7 @@ public class Main {
 
         // 9. Shutdown hook
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try { ConfigReloader.stopWatcher(); } catch (Exception ignored) {}
             try { PythonSession.stop(); } catch (Exception ignored) {}
             VoskEngine.close();
         }, "shutdown-hook"));
@@ -130,6 +132,9 @@ public class Main {
 
         server.start();
 
+        // 12. Горячая перезагрузка config.json (фоновый watcher)
+        ConfigReloader.startWatcher();
+
         List<String> installed = listInstalledModels();
         cachedModel = chooseModel(installed, cfg.model);
         RuntimeState.setActiveModel(cachedModel);
@@ -137,6 +142,8 @@ public class Main {
         Log.info(LogSubsystem.SERVER, "selected endpoint: " + RuntimeState.getActiveEndpointName()
                 + " (" + RuntimeState.getActiveEndpointUrl() + ")");
         Log.info(LogSubsystem.SERVER, "selected model: " + cachedModel);
+        Log.info(LogSubsystem.SERVER, "hot-reload watcher: " + (ConfigReloader.isWatching() ? "✅ active" : "❌ disabled")
+                + (cfg.sourcePath == null ? "" : " (" + cfg.sourcePath + ")"));
         Log.info(LogSubsystem.SERVER, "ready");
         System.out.println();
     }

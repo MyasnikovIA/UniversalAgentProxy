@@ -1,9 +1,9 @@
 package ru.miacomsoft.api.commands;
 
 import com.sun.net.httpserver.HttpExchange;
-import org.json.JSONArray;
 import ru.miacomsoft.api.core.ApiEndpointInfo;
 import ru.miacomsoft.api.core.ApiEndpointRegistry;
+import ru.miacomsoft.api.core.ConfigReloader;
 import ru.miacomsoft.api.core.DirectoryInfo;
 import ru.miacomsoft.api.core.DirectoryRegistry;
 import ru.miacomsoft.api.core.OllamaClient;
@@ -45,30 +45,46 @@ public class ConfigCommand implements Command {
             text = buildPathText();
         } else if (lowerArgs.equals("reload")) {
             text = buildReloadText();
+        } else if (lowerArgs.equals("watch") || lowerArgs.equals("watcher")) {
+            text = buildWatchText();
         } else {
-            text = "❌ Unknown subcommand: `" + args + "`.\n";
+            text = "❌ Unknown subcommand: `" + args + "`.\n"
+                    + "Try: `config: show`, `config: check`, `config: path`, `config: reload`, `config: watch`.\n";
         }
 
         respondWithText(ex, text);
     }
 
     @Override
-    public String getName() { return "config: <show|check|path|reload>"; }
+    public String getName() { return "config: <show|check|path|reload|watch>"; }
 
     @Override
     public String getDescription() {
-        return "Inspect or reload the active configuration (config.json). "
-                + "`config:show` also lists saved API endpoints.";
+        return "Inspect or reload the active configuration (config.json) at runtime. "
+                + "`config: reload` re-reads the file and applies changes on the fly "
+                + "(api_keys, permissions, system_prompt, temperature, api_endpoints, db_connections, "
+                + "named_directories, workspace_dir, embedding_model, …). "
+                + "Fields requiring restart: port, vosk_model_path/sample_rate, memory_db_path. "
+                + "`config: watch` shows whether the background file watcher is active "
+                + "(auto-reload on file change). `config: show` also lists saved API endpoints.";
     }
+
+    // ============================================================
+    //  config: show
+    // ============================================================
 
     private String buildShowText() {
         AppConfig cfg = AppConfig.current();
         StringBuilder sb = new StringBuilder();
         sb.append("**Effective configuration**\n\n");
-        sb.append("_Source:_ `").append(cfg.sourcePath == null ? "<defaults>" : cfg.sourcePath).append("`\n\n");
+        sb.append("_Source:_ `").append(cfg.sourcePath == null ? "<defaults>" : cfg.sourcePath).append("`\n");
+        sb.append("_Hot-reload watcher:_ ")
+                .append(ConfigReloader.isWatching() ? "✅ active" : "❌ not running")
+                .append("\n\n");
 
         sb.append("### Server\n");
-        sb.append("- port: `").append(cfg.port).append("`\n");
+        sb.append("- port: `").append(cfg.port).append("`");
+        sb.append(" *(changing requires restart to rebind listener)*\n");
         sb.append("- ollama_url: `").append(cfg.ollamaUrl).append("`\n");
         sb.append("- model: `").append(cfg.model).append("`\n");
         sb.append("- think: `").append(cfg.think).append("`\n");
@@ -77,7 +93,8 @@ public class ConfigCommand implements Command {
                         ? "" : " *(runtime override)*").append("\n");
         sb.append("- active endpoint: `").append(RuntimeState.getActiveEndpointName()).append("`\n");
         sb.append("- active endpoint URL: `").append(RuntimeState.getActiveEndpointUrl()).append("`\n");
-        sb.append("- active model: `").append(RuntimeState.getActiveModel()).append("`\n");
+        sb.append("- active model: `").append(RuntimeState.getActiveModel()).append("`")
+                .append(RuntimeState.isModelPinned() ? " 🔒 *(pinned)*" : " *(auto)*").append("\n");
 
         sb.append("\n### Auth\n");
         sb.append("- api_keys: ").append(cfg.apiKeys.isEmpty()
@@ -91,6 +108,7 @@ public class ConfigCommand implements Command {
         sb.append("- allow_llm_db_write: `").append(cfg.allowLlmDbWrite).append("`\n");
         sb.append("- allow_llm_memory: `").append(cfg.allowLlmMemory).append("`\n");
         sb.append("- allow_llm_memory_write: `").append(cfg.allowLlmMemoryWrite).append("`\n");
+        sb.append("- allow_llm_python: `").append(cfg.allowLlmPython).append("`\n");
 
         sb.append("\n### Directories\n");
         sb.append("- workspace_dir (config): `").append(cfg.workspaceDir).append("`\n");
@@ -116,7 +134,8 @@ public class ConfigCommand implements Command {
         } else {
             for (ApiEndpointInfo ep : eps) {
                 sb.append("  - `").append(ep.name).append("` → `").append(ep.url)
-                        .append("` (").append(ep.source)
+                        .append("` (type=").append(ep.type)
+                        .append(", ").append(ep.source)
                         .append(", key=").append(ep.maskedApiKey()).append(")\n");
             }
         }
@@ -125,13 +144,23 @@ public class ConfigCommand implements Command {
 
         sb.append("\n### Long-term memory\n");
         sb.append("- embedding_model: `").append(cfg.embeddingModel).append("`\n");
-        sb.append("- memory_db_path: `").append(cfg.memoryDbPath).append("`\n");
+        sb.append("- memory_db_path: `").append(cfg.memoryDbPath).append("`");
+        sb.append(" *(changing requires restart to reopen SQLite store)*\n");
         sb.append("- memory_top_k: `").append(cfg.memoryTopK).append("`\n");
         sb.append("- memory_min_score: `").append(cfg.memoryMinScore).append("`\n");
         sb.append("- status: ").append(MemoryService.enabled() ? "✅ enabled" : "❌ disabled").append("\n");
 
+        sb.append("\n### ASR (Vosk)\n");
+        sb.append("- vosk_model_path: `").append(cfg.voskModelPath).append("`");
+        sb.append(" *(changing requires restart)*\n");
+        sb.append("- vosk_sample_rate: `").append(cfg.voskSampleRate).append("`\n");
+
         return sb.toString();
     }
+
+    // ============================================================
+    //  config: check
+    // ============================================================
 
     private String buildCheckText() {
         AppConfig cfg = AppConfig.current();
@@ -177,12 +206,13 @@ public class ConfigCommand implements Command {
                 var tags = OllamaClient.tags(ep);
                 var models = tags.optJSONArray("models");
                 int count = models == null ? 0 : models.length();
-                ok.add("endpoint `" + ep.name + "` reachable (" + count + " model(s), "
-                        + ep.url + ")");
+                ok.add("endpoint `" + ep.name + "` reachable (type=" + ep.type
+                        + ", " + count + " model(s), " + ep.url + ")");
             } catch (Exception e) {
                 String msg = e.getMessage();
                 if (msg != null && msg.length() > 120) msg = msg.substring(0, 120) + "…";
-                err.add("endpoint `" + ep.name + "` unreachable (" + ep.url + "): " + msg);
+                err.add("endpoint `" + ep.name + "` unreachable (type=" + ep.type
+                        + ", " + ep.url + "): " + msg);
             }
         }
 
@@ -208,17 +238,88 @@ public class ConfigCommand implements Command {
         return sb.toString();
     }
 
+    // ============================================================
+    //  config: path
+    // ============================================================
+
     private String buildPathText() {
         AppConfig cfg = AppConfig.current();
         return "**Config source:** `" + (cfg.sourcePath == null ? "<defaults>" : cfg.sourcePath) + "`\n";
     }
 
+    // ============================================================
+    //  config: reload
+    // ============================================================
+
     private String buildReloadText() {
-        return "⚠️ Reload not fully implemented for directories/endpoints in this version.\n"
-                + "Please restart the proxy to apply changes to config.json.\n"
-                + "(Runtime endpoints added with `model:add` are persisted in long-term memory "
-                + "and are restored automatically on next start.)\n";
+        ConfigReloader.Outcome o = ConfigReloader.reload(false);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("### 🔄 Config reload\n\n");
+
+        if (!o.ok) {
+            sb.append("❌ **Reload FAILED:** ").append(o.error).append("\n\n");
+            sb.append("Актуальный конфиг НЕ изменён. Исправьте файл и повторите ")
+                    .append("`config: reload` (или дождитесь watcher'а).\n");
+            return sb.toString();
+        }
+
+        sb.append("✅ **Config applied** from `").append(o.source).append("`\n\n");
+
+        if (o.changed.isEmpty()) {
+            sb.append("_No changes detected._\n");
+        } else {
+            sb.append("### Изменения (").append(o.changed.size()).append(")\n");
+            for (String c : o.changed) {
+                sb.append("- ").append(c).append("\n");
+            }
+            sb.append("\n");
+        }
+
+        if (!o.warnings.isEmpty()) {
+            sb.append("### ⚠️ Требуют перезапуска (").append(o.warnings.size()).append(")\n");
+            for (String w : o.warnings) {
+                sb.append("- ").append(w).append("\n");
+            }
+            sb.append("\n");
+        }
+
+        sb.append("### Состояние после reload\n");
+        sb.append("- endpoints: `").append(o.endpointsCount).append("`\n");
+        sb.append("- db_connections: `").append(o.dbCount).append("`\n");
+        sb.append("- named_directories: `").append(o.dirsCount).append("`\n");
+        sb.append("- active endpoint: `").append(o.activeEndpoint).append("`\n");
+        sb.append("- active model: `").append(o.activeModel).append("`")
+                .append(o.pinned ? " 🔒 *(pinned)*" : " *(auto)*").append("\n");
+        sb.append("- workspace_dir: `").append(o.workspaceDir).append("`\n");
+        sb.append("- watcher: ").append(ConfigReloader.isWatching() ? "✅ active" : "❌ not running").append("\n");
+
+        return sb.toString();
     }
+
+    // ============================================================
+    //  config: watch
+    // ============================================================
+
+    private String buildWatchText() {
+        AppConfig cfg = AppConfig.current();
+        StringBuilder sb = new StringBuilder();
+        sb.append("### 👁 Config watcher\n\n");
+        sb.append("- status: ")
+                .append(ConfigReloader.isWatching() ? "✅ active" : "❌ not running").append("\n");
+        sb.append("- source: `")
+                .append(cfg.sourcePath == null ? "<defaults>" : cfg.sourcePath)
+                .append("`\n");
+        sb.append("\nWatcher автоматически перечитывает `config.json` при изменении ")
+                .append("(poll 1.5 s, debounce 0.6 s) и применяет изменения на лету — ")
+                .append("аналогично ручной команде `config: reload`.\n\n");
+        sb.append("Ручной reload всегда доступен: `config: reload`.\n");
+        return sb.toString();
+    }
+
+    // ============================================================
+    //  Ответ
+    // ============================================================
 
     private static void respondWithText(HttpExchange ex, String text) throws IOException {
         Http.setCors(ex);

@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -212,6 +213,167 @@ public final class AppConfig {
         if (Files.isRegularFile(cwdConfig)) return parseFile(cwdConfig, false);
 
         return createAndLoadDefault();
+    }
+
+    // ============================================================
+    //  HOT-RELOAD
+    // ============================================================
+
+    public static final class ReloadResult {
+        public final boolean ok;
+        public final String error;
+        public final AppConfig newConfig;
+        public final List<String> changed;
+        public final List<String> warnings;
+
+        private ReloadResult(boolean ok, String error, AppConfig newConfig,
+                             List<String> changed, List<String> warnings) {
+            this.ok = ok;
+            this.error = error;
+            this.newConfig = newConfig;
+            this.changed = changed == null ? List.of() : List.copyOf(changed);
+            this.warnings = warnings == null ? List.of() : List.copyOf(warnings);
+        }
+
+        static ReloadResult ok(AppConfig cfg, List<String> changed, List<String> warnings) {
+            return new ReloadResult(true, null, cfg, changed, warnings);
+        }
+
+        static ReloadResult fail(String error) {
+            return new ReloadResult(false, error, null, null, null);
+        }
+    }
+
+    /**
+     * Перечитывает config.json из {@link #sourcePath}, сравнивает со старым
+     * конфигом, атомарно подменяет {@link #current} и возвращает список
+     * изменений + предупреждений о полях, требующих перезапуска.
+     *
+     * Регистры (DB, endpoints, named dirs) и RuntimeState НЕ трогаются —
+     * это делает {@code core.ConfigReloader}.
+     */
+    public static ReloadResult reload() {
+        AppConfig old = current;
+        if (old == null) {
+            return ReloadResult.fail("no current config");
+        }
+        if (old.sourcePath == null || old.sourcePath.isBlank()) {
+            return ReloadResult.fail("current config has no source file (running on defaults)");
+        }
+        Path path = Paths.get(old.sourcePath);
+        if (!Files.isRegularFile(path)) {
+            return ReloadResult.fail("config file not found: " + path);
+        }
+
+        AppConfig fresh;
+        try {
+            fresh = parseFile(path, true);
+        } catch (Exception e) {
+            return ReloadResult.fail("parse error: " + e.getMessage());
+        }
+
+        List<String> changed = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+
+        // === Изменения (применяются на лету) ===
+        if (old.port != fresh.port)
+            changed.add("port: " + old.port + " → " + fresh.port);
+        if (!Objects.equals(old.ollamaUrl, fresh.ollamaUrl))
+            changed.add("ollama_url: " + old.ollamaUrl + " → " + fresh.ollamaUrl);
+        if (!Objects.equals(old.model, fresh.model))
+            changed.add("model: " + old.model + " → " + fresh.model);
+        if (!Objects.equals(old.embeddingModel, fresh.embeddingModel))
+            changed.add("embedding_model: " + old.embeddingModel + " → " + fresh.embeddingModel);
+        if (!Objects.equals(old.memoryDbPath, fresh.memoryDbPath))
+            changed.add("memory_db_path: " + old.memoryDbPath + " → " + fresh.memoryDbPath);
+        if (old.memoryTopK != fresh.memoryTopK)
+            changed.add("memory_top_k: " + old.memoryTopK + " → " + fresh.memoryTopK);
+        if (old.memoryMinScore != fresh.memoryMinScore)
+            changed.add("memory_min_score: " + old.memoryMinScore + " → " + fresh.memoryMinScore);
+        if (old.apiKeys.size() != fresh.apiKeys.size())
+            changed.add("api_keys: " + old.apiKeys.size() + " → " + fresh.apiKeys.size());
+        if (old.think != fresh.think)
+            changed.add("think: " + old.think + " → " + fresh.think);
+        if (old.debug != fresh.debug)
+            changed.add("debug: " + old.debug + " → " + fresh.debug);
+        if (old.maxFileStorageBytes != fresh.maxFileStorageBytes)
+            changed.add("max_file_storage_mb");
+        if (old.allowLlmFetch != fresh.allowLlmFetch)
+            changed.add("allow_llm_fetch: " + old.allowLlmFetch + " → " + fresh.allowLlmFetch);
+        if (old.allowLlmExec != fresh.allowLlmExec)
+            changed.add("allow_llm_exec: " + old.allowLlmExec + " → " + fresh.allowLlmExec);
+        if (old.allowLlmWrite != fresh.allowLlmWrite)
+            changed.add("allow_llm_write: " + old.allowLlmWrite + " → " + fresh.allowLlmWrite);
+        if (old.maxFetchIterations != fresh.maxFetchIterations)
+            changed.add("max_fetch_iterations: " + old.maxFetchIterations + " → " + fresh.maxFetchIterations);
+        if (old.allowLlmDb != fresh.allowLlmDb)
+            changed.add("allow_llm_db: " + old.allowLlmDb + " → " + fresh.allowLlmDb);
+        if (old.allowLlmDbWrite != fresh.allowLlmDbWrite)
+            changed.add("allow_llm_db_write: " + old.allowLlmDbWrite + " → " + fresh.allowLlmDbWrite);
+        if (old.allowLlmMemory != fresh.allowLlmMemory)
+            changed.add("allow_llm_memory: " + old.allowLlmMemory + " → " + fresh.allowLlmMemory);
+        if (old.allowLlmMemoryWrite != fresh.allowLlmMemoryWrite)
+            changed.add("allow_llm_memory_write: " + old.allowLlmMemoryWrite + " → " + fresh.allowLlmMemoryWrite);
+        if (old.allowLlmPython != fresh.allowLlmPython)
+            changed.add("allow_llm_python: " + old.allowLlmPython + " → " + fresh.allowLlmPython);
+        if (!Objects.equals(old.pythonExecutable, fresh.pythonExecutable))
+            changed.add("python_executable: " + old.pythonExecutable + " → " + fresh.pythonExecutable);
+        if (old.pythonSessionIdleTimeoutSec != fresh.pythonSessionIdleTimeoutSec)
+            changed.add("python_session_idle_timeout_sec: " + old.pythonSessionIdleTimeoutSec
+                    + " → " + fresh.pythonSessionIdleTimeoutSec);
+        if (!Objects.equals(old.govorilkaDir, fresh.govorilkaDir))
+            changed.add("govorilka_dir: " + old.govorilkaDir + " → " + fresh.govorilkaDir);
+        if (!Objects.equals(old.govorilkaVoice, fresh.govorilkaVoice))
+            changed.add("govorilka_voice: " + old.govorilkaVoice + " → " + fresh.govorilkaVoice);
+        if (old.govorilkaSpeed != fresh.govorilkaSpeed)
+            changed.add("govorilka_speed: " + old.govorilkaSpeed + " → " + fresh.govorilkaSpeed);
+        if (old.govorilkaTimeoutSec != fresh.govorilkaTimeoutSec)
+            changed.add("govorilka_timeout_sec: " + old.govorilkaTimeoutSec + " → " + fresh.govorilkaTimeoutSec);
+        if (!Objects.equals(old.systemPrompt, fresh.systemPrompt))
+            changed.add("system_prompt");
+        if (old.temperature != fresh.temperature)
+            changed.add("temperature: " + old.temperature + " → " + fresh.temperature);
+        if (!Objects.equals(old.workspaceDir, fresh.workspaceDir))
+            changed.add("workspace_dir: " + old.workspaceDir + " → " + fresh.workspaceDir);
+        if (!old.inlineExtensions.equals(fresh.inlineExtensions))
+            changed.add("inline_extensions");
+        if (!Objects.equals(old.voskModelPath, fresh.voskModelPath))
+            changed.add("vosk_model_path: " + old.voskModelPath + " → " + fresh.voskModelPath);
+        if (old.voskSampleRate != fresh.voskSampleRate)
+            changed.add("vosk_sample_rate: " + old.voskSampleRate + " → " + fresh.voskSampleRate);
+        if (old.voskMaxBodyBytes != fresh.voskMaxBodyBytes)
+            changed.add("vosk_max_body_bytes: " + old.voskMaxBodyBytes + " → " + fresh.voskMaxBodyBytes);
+
+        // Реестры (перезагружаются ConfigReloader'ом) — только счётчики для информации
+        if (old.dbConnections.length() != fresh.dbConnections.length())
+            changed.add("db_connections: " + old.dbConnections.length() + " → " + fresh.dbConnections.length());
+        if (old.apiEndpoints.length() != fresh.apiEndpoints.length())
+            changed.add("api_endpoints: " + old.apiEndpoints.length() + " → " + fresh.apiEndpoints.length());
+        if (old.namedDirectories.length() != fresh.namedDirectories.length())
+            changed.add("named_directories: " + old.namedDirectories.length() + " → " + fresh.namedDirectories.length());
+
+        // === Предупреждения (требуют перезапуска) ===
+        if (old.port != fresh.port) {
+            warnings.add("port (" + old.port + " → " + fresh.port
+                    + "): server listener requires restart to rebind");
+        }
+        if (!Objects.equals(old.voskModelPath, fresh.voskModelPath)
+                || old.voskSampleRate != fresh.voskSampleRate) {
+            warnings.add("vosk_model_path/vosk_sample_rate: requires restart to reload the ASR model");
+        }
+        if (!Objects.equals(old.memoryDbPath, fresh.memoryDbPath)) {
+            warnings.add("memory_db_path (" + old.memoryDbPath + " → " + fresh.memoryDbPath
+                    + "): requires restart to reopen SQLite store");
+        }
+        if (old.pythonSessionIdleTimeoutSec != fresh.pythonSessionIdleTimeoutSec) {
+            warnings.add("python_session_idle_timeout_sec: applies to new session "
+                    + "(run `python:reset` to take effect now)");
+        }
+
+        current = fresh;
+        Log.info(LogSubsystem.CONFIG, "config reloaded: changed=" + changed.size()
+                + ", warnings=" + warnings.size());
+        return ReloadResult.ok(fresh, changed, warnings);
     }
 
     public static void ensureWorkspace() {
