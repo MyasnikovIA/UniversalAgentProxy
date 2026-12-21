@@ -1,1 +1,0 @@
-Govorilka_cp.exe -E irina -s90 тестовое сообщение
