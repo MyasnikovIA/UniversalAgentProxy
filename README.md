@@ -5,7 +5,7 @@
 | Каталог | Что это | Стек |
 |---|---|---|
 | **`ChatDemoNodeJS/`** | Полнофункциональный веб-клиент чата для Anthropic-совместимых API (DeepSeek, Ollama через прокси, любой эндпоинт). Работает **полностью в браузере**, без серверной части. | React 18 + TypeScript + rspack |
-| **`DeepseekToOllamaApi/`** | HTTP-шлюз: Anthropic Messages API ↔ Ollama `/api/chat`, плюс оркестратор инструментов, долговременная память (RAG), Python-сессия, доступ к БД, анализ T-MIS форм, TTS/ASR. | Java 21 + org.json |
+| **`AgentProxy/`** | HTTP-шлюз: Anthropic Messages API ↔ Ollama `/api/chat`, плюс оркестратор инструментов, долговременная память (RAG), Python-сессия, доступ к БД, анализ T-MIS форм, TTS/ASR. | Java 21 + org.json |
 | **`AnthropicGui/`** | Простой десктопный клиент на Swing для того же Anthropic API. Минимум зависимостей, работает поверх того же `apiOrigin`. | Java 21 + Swing + FlatLaf + commonmark |
 
 ---
@@ -25,7 +25,7 @@
   
   Это то, чем я пользуюсь каждый день.
 
-- **`DeepseekToOllamaApi`** — шлюз. Чтобы клиент мог работать с **локальной моделью** (Ollama) и корпоративными эндпоинтами через тот же Anthropic-совместимый API, плюс агентные возможности (инструменты, память, Python, БД, TTS/ASR, анализ форм). Без него `ChatDemoNodeJS` умеет говорить только с облаком.
+- **`AgentProxy`** — шлюз. Чтобы клиент мог работать с **локальной моделью** (Ollama) и корпоративными эндпоинтами через тот же Anthropic-совместимый API, плюс агентные возможности (инструменты, память, Python, БД, TTS/ASR, анализ форм). Без него `ChatDemoNodeJS` умеет говорить только с облаком.
 
 - **`AnthropicGui`** — минимальный десктоп-клиент. Чтобы проверить шлюз **без браузера** (если `ChatDemoNodeJS` не работает, а `AnthropicGui` работает — проблема в браузере/CORS; наоборот — в прокси) и иметь отправную точку для своих интеграций.
 
@@ -222,7 +222,7 @@ src/
 
 ---
 
-# 🔌 Проект 2 — `DeepseekToOllamaApi/`
+# 🔌 Проект 2 — `AgentProxy/`
 
 **Что это:** HTTP-шлюз на Java 21, который принимает запросы в форматах **Anthropic Messages API** и **OpenAI Chat Completions**, а перекладывает их в **Ollama `/api/chat`**, транслируя ответ (NDJSON-стрим) обратно в **SSE-формат** клиента. `ChatDemoNodeJS` думает, что разговаривает с настоящим DeepSeek/Anthropic API, но фактически его запросы уходят в локальную Ollama.
 
@@ -431,9 +431,9 @@ src/
 ## Запуск
 
 ```bash
-cd DeepseekToOllamaApi
+cd AgentProxy
 mvn package                    # или javac по classpath с org.json-*.jar
-java -jar target/DeepseekToOllamaApi-1.0-SNAPSHOT.jar
+java -jar target/AgentProxy-1.0-SNAPSHOT.jar
 ```
 
 Шлюз слушает **`http://127.0.0.1:8082`**. При старте печатает список моделей Ollama и выбранную модель.
@@ -552,7 +552,7 @@ java -jar target/AnthropicGui-1.0-SNAPSHOT.jar
 ## Сценарий 2: локальная Ollama + `ChatDemoNodeJS` через шлюз
 
 1. Поднять Ollama на `192.168.15.126:11434` (или поменять `ollama_url` в `config.json`).
-2. `cd DeepseekToOllamaApi && java -jar target/DeepseekToOllamaApi-1.0-SNAPSHOT.jar` — шлюз на `:8082`.
+2. `cd AgentProxy && java -jar target/AgentProxy-1.0-SNAPSHOT.jar` — шлюз на `:8082`.
 3. `cd ChatDemoNodeJS && npm run dev` — UI на `http://localhost:8090`.
 4. В UI: **Настройки → Данные**:
    - API URL: `http://127.0.0.1:8082`;
@@ -584,7 +584,7 @@ java -jar target/AnthropicGui-1.0-SNAPSHOT.jar
                         │
                         ▼
          ┌──────────────────────────────┐
-         │  DeepseekToOllamaApi (шлюз)  │
+         │  AgentProxy (шлюз)  │
          │  ┌────────────────────────┐  │
          │  │ FetchOrchestrator      │  │
          │  │  ├─ AnthropicDirective │  │
@@ -626,7 +626,7 @@ java -jar target/AnthropicGui-1.0-SNAPSHOT.jar
 │   ├── rspack.config.ts
 │   └── package.json
 │
-├── DeepseekToOllamaApi/        # Проект 2: шлюз (Java 21)
+├── AgentProxy/        # Проект 2: шлюз (Java 21)
 │   ├── src/main/java/ru/miacomsoft/api/
 │   │   ├── Main.java
 │   │   ├── core/               # FetchOrchestrator, OllamaClient, FileRegistry,
@@ -664,7 +664,7 @@ java -jar target/AnthropicGui-1.0-SNAPSHOT.jar
 Три проекта решают одну задачу разными способами:
 
 - **`ChatDemoNodeJS`** — «как надо»: полнофункциональный UX, локальное хранение, настраиваемый API-origin, стриминг, ветвление, инструменты, вложения, голос, темы, i18n. Это **основной продукт**, выросший из готового демо DeepSeek + дописанного под работу функционала (автоозвучивание, произвольные LLM-адреса, внешний вид).
-- **`DeepseekToOllamaApi`** — «под капотом»: шлюз, который делает локальную Ollama совместимой с Anthropic/OpenAI API и добавляет агентные возможности (инструменты, память, Python, БД, TTS/ASR, анализ форм).
+- **`AgentProxy`** — «под капотом»: шлюз, который делает локальную Ollama совместимой с Anthropic/OpenAI API и добавляет агентные возможности (инструменты, память, Python, БД, TTS/ASR, анализ форм).
 - **`AnthropicGui`** — «просто и нативно»: минимальный Swing-клиент для того же API. Полезен как второй клиент для проверки шлюза и как отправная точка для своих интеграций.
 
 Все три работают с **одним и тем же `apiOrigin`** и **не привязаны к вендору**. Это и есть главная ценность монорепозитория: **вы контролируете и клиент, и шлюз, и данные** — а модель может быть любой.
